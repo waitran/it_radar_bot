@@ -213,7 +213,7 @@ class MultiuserTests(unittest.TestCase):
         self.assertNotIn('202',reply)
         self.command(101,'/unknown')
         reply=self.bot.db.pending_reply(time.time())
-        self.assertIn('Неизвестная команда',reply['text'])
+        self.assertIn('Выберите действие в меню',reply['text'])
         self.assertEqual(reply['telegram_id'],101)
         self.bot.service_message.assert_not_called()
 

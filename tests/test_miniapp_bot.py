@@ -27,7 +27,8 @@ class MiniAppBotTests(unittest.TestCase):
     def test_app_is_private_and_only_persists_a_web_app_keyboard(self):
         self.fixture.command(101,'/app')
         markup=json.loads(self.row()['reply_markup'])
-        self.assertEqual(markup,{'inline_keyboard':[[{'text':'📱 Открыть IT Radar','web_app':{'url':URL}}]]})
+        self.assertEqual(markup['inline_keyboard'][0], [{'text':'📱 Открыть IT Radar','web_app':{'url':URL}}])
+        self.assertIn('menu:101:menu', str(markup))
         self.assertIsNone(self.bot.db.user(101))
         self.bot.notifier.send.assert_not_called();self.bot.service_message.assert_not_called()
         handle_update(self.bot,{'update_id':2,'message':{'chat':{'type':'group','id':-1},'from':{'id':202},'text':'/app'}})
@@ -37,12 +38,12 @@ class MiniAppBotTests(unittest.TestCase):
         for command in ['/start','/help']:
             self.fixture.command(101,command);self.assertIsNotNone(self.row()['reply_markup'])
         self.fixture.command(101,'/stop')
-        self.assertIsNone(self.row()['reply_markup']);self.assertFalse(self.bot.db.user(101)['is_active'])
+        self.assertIsNotNone(self.row()['reply_markup']);self.assertFalse(self.bot.db.user(101)['is_active'])
 
     def test_no_url_has_no_fake_button(self):
         self.bot.cfg.miniapp_url=''
         for command in ['/app','/start','/help']:
-            self.fixture.command(101,command);self.assertIsNone(self.row()['reply_markup'])
+            self.fixture.command(101,command);self.assertNotIn('web_app', self.row()['reply_markup'])
         self.fixture.command(101,'/app');self.assertIn('пока не настроен',self.row()['text'])
 
     def test_restart_and_duplicate_update_preserve_queued_markup(self):
@@ -82,12 +83,13 @@ class MiniAppBotTests(unittest.TestCase):
             return True
         self.bot.notifier.call=Mock(side_effect=call)
         self.bot.initialize()
-        self.bot.notifier.call.assert_any_call('setChatMenuButton',{'menu_button':{'type':'web_app','text':'📱 Открыть IT Radar','web_app':{'url':URL}}})
+        self.bot.notifier.call.assert_any_call('setChatMenuButton',{'menu_button':{'type':'commands'}})
 
     def test_menu_is_not_called_without_opt_in(self):
         self.bot.notifier.call=Mock(side_effect=lambda method,*a,**k: {'id':123,'username':'test_radar_bot'} if method=='getMe' else {'url':''} if method=='getWebhookInfo' else True)
         self.bot.initialize()
-        self.assertNotIn('setChatMenuButton',[call.args[0] for call in self.bot.notifier.call.call_args_list])
+        self.bot.notifier.call.assert_any_call('setChatMenuButton', {'menu_button': {'type': 'commands'}})
+        self.bot.notifier.call.assert_any_call('setMyCommands', {'commands': [{'command': 'menu', 'description': 'Открыть меню IT Radar'}]})
 
     def test_config_url_is_optional_and_invalid_values_never_echo(self):
         with patch.dict(os.environ,{},clear=True):

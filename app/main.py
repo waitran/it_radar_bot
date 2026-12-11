@@ -3,9 +3,10 @@
 сайты компаний) и присылает подписчикам новые подходящие объявления.
 
 Запуск:  python -m app.main          (токен — из переменных окружения)
-Команды: /app, /start, /stop, /status, /settings, /saved, /week, /reminders, /help.
+Управление через /menu и кнопки.
 """
 from __future__ import annotations
+from app.keyboards import menu, with_back
 
 import argparse
 import json
@@ -125,23 +126,14 @@ class Bot:
         self.db.bind_identity("bot_id", me["id"])
         self.bot_username = me["username"].lower()
         try:
-            self.notifier.call('setMyCommands', {'commands':[
-                {'command':command,'description':description} for command,description in [
-                    ('start','Включить уведомления'),('stop','Выключить уведомления и напоминания'),
-                    ('status','Статус подписки'),('settings','Персональные фильтры'),
-                    ('saved','Избранные мероприятия'),('week','Афиша на семь дней'),
-                    ('reminders','Управление напоминаниями'),('app','Открыть IT Radar'),('help','Справка')]]})
+            self.notifier.call('setMyCommands', {'commands': [{'command': 'menu', 'description': 'Открыть меню IT Radar'}]})
         except BotAPIError:
             log.warning('Не удалось обновить меню команд Telegram',exc_info=True)
 
-        if self.cfg.miniapp_url and self.cfg.miniapp_menu_button:
-            try:
-                # Startup metadata call: no SQLite/bot lock is held. No polling process is started.
-                self.notifier.call('setChatMenuButton', {'menu_button': {
-                    'type': 'web_app', 'text': '📱 Открыть IT Radar',
-                    'web_app': {'url': self.cfg.miniapp_url}}})
-            except BotAPIError:
-                log.warning('Не удалось настроить кнопку меню Mini App')
+        try:
+            self.notifier.call('setChatMenuButton', {'menu_button': {'type': 'commands'}})
+        except BotAPIError:
+            log.warning('Не удалось настроить кнопку меню Telegram')
 
     def _transmit(self, message, telegram_id, *, version, timestamp, reply_markup=None):
         """Caller owns _send_lock, never _lock, while Telegram is in flight."""
@@ -867,19 +859,13 @@ class Bot:
             except Exception:pass
 
 
-HELP = ("/app — открыть IT Radar Mini App\n/settings — персональные фильтры\n/saved — избранное\n/week — афиша на неделю\n/reminders — напоминания\n"
-        "/start — включить уведомления\n/status — состояние подписки\n"
-        "/stop — отключить уведомления\n/help — помощь")
-WELCOME = ("Привет! 👋\n\nЯ IT Radar — бот, который помогает находить стажировки, "
-           "хакатоны, конференции, конкурсы и другие возможности в IT.\n\n"
-           "🔎 Я отслеживаю публикации из Telegram-каналов и карьерных сайтов.\n"
-           "🔔 Уведомления включены! Архив не рассылается.\n\n" + HELP)
+HELP = ('Откройте /menu и выберите нужную кнопку.\n'
+        'В меню доступны афиша, избранное, напоминания, фильтры и управление уведомлениями.')
+WELCOME = ('Привет! 👋 Я IT Radar — помогу найти стажировки, хакатоны, '
+           'конференции и другие возможности в IT.\nУведомления включены! Архив не рассылается.\nВыберите действие в меню.')
 
 
 def help_for(bot, telegram_id):
-    """List commands available to this sender, including owner-only actions."""
-    if telegram_id == bot.cfg.owner_id and telegram_id > 0:
-        return HELP + "\n/check — проверить источники сейчас (только владелец)"
     return HELP
 
 
@@ -909,17 +895,21 @@ def handle_update(bot, upd):
         markup = None
         if authorized:
             help_text = help_for(bot, telegram_id)
-            if command == '/start':
+            if command == '/menu':
+                bot.db.set_flag(f'preference_input:{telegram_id}', '')
+                reply = 'IT Radar — главное меню'
+                markup = menu(telegram_id, bot.cfg.owner_id, bot.cfg.miniapp_url)
+            elif command == '/start':
                 active = True
-                reply = WELCOME + help_text[len(HELP):]
-                markup = launch_keyboard(bot.cfg.miniapp_url)
+                reply = WELCOME
+                markup = menu(telegram_id, bot.cfg.owner_id, bot.cfg.miniapp_url)
             elif command == '/app':
                 markup = launch_keyboard(bot.cfg.miniapp_url)
                 reply = ('Каталог IT Radar и ваше избранное — в Mini App.' if markup
-                         else 'Mini App пока не настроен. Основные команды бота продолжают работать. /help — помощь.')
+                         else 'Mini App пока не настроен. Остальные функции доступны в меню.')
             elif command == '/stop':
                 active = False
-                reply = 'Уведомления отключены, будущие напоминания отменены. Избранное сохранено. /start — возобновить без рассылки архива.'
+                reply = 'Уведомления отключены, будущие напоминания отменены. Избранное сохранено. Включить их снова можно в меню без рассылки архива.'
             elif command in ('/settings','/saved','/week','/reminders'):
                 reply,markup=render(bot.db,telegram_id,command[1:])
             elif not command.startswith('/') and isinstance(text,str) and bot.db.get_flag(f'preference_input:{telegram_id}',''):
@@ -941,7 +931,10 @@ def handle_update(bot, upd):
                     bot.db.apply_control(check_requested_at=time.time())
                     bot.scan_requested.set()
             else:
-                reply = 'Неизвестная команда.\n' + help_text
+                reply = 'Выберите действие в меню.'
+                markup = menu(telegram_id, bot.cfg.owner_id, bot.cfg.miniapp_url)
+        if authorized and command not in ('/menu', '/start'):
+            markup = with_back(markup, telegram_id)
         bot.db.user_control(telegram_id if authorized else 0,
                             sender.get('username') if isinstance(sender.get('username'),str) else None,
                             active=active, offset=identifier+1, reply=reply, reply_markup=markup)
